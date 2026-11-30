@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { toTsv } from '../src/clipboard';
 import { extractSessions, type Session } from '../src/extract';
 import { buildRow, defaultLayout, type Layout } from '../src/layout';
-import { ageOn, backfillFromBanner, backfillProblem, backfillRow, CANCELLED_LABEL, copyBlock, copyPictures, freshRows, inSections, isRectangular, keepReports, mergePrepped, MergeError, normaliseMrn, parsePastedRows, rowMrn, sheetRows, type GridRow } from '../src/merge';
+import { ageOn, backfillBookedHere, backfillFromBanner, backfillProblem, backfillRow, CANCELLED_LABEL, copyBlock, copyPictures, findPreppedRows, freshRows, inSections, isRectangular, keepReports, mergePrepped, MergeError, normaliseMrn, parsePastedRows, rowMrn, sheetRows, type GridRow } from '../src/merge';
 import type { ReportImage } from '../src/report';
 import { parseTable } from '../src/parse';
 import { booking, runSheetCsv, slot } from './fixtures';
@@ -356,5 +356,46 @@ describe('a backfill case from a screenshot of the patient banner', () => {
 
   it('leaves out what the banner didn’t give', () => {
     expect(backfillFromBanner({ first: '', surname: '', dob: '01/01/1900', mrn: '1234567' }, 'not a date')).toEqual({ mrn: '1234567' });
+  });
+});
+
+describe('a backfill case booked on a different list', () => {
+  const layout = defaultLayout();
+  const pic = (tag: number): ReportImage => ({ bytes: new Uint8Array([tag]), type: 'image/png', width: 4, height: 3 });
+  // Golf was prepped as a backfill case on OR 4's sheet; the new run sheet books them on OR 1.
+  const details = { mrn: '3000009', name: 'GOLF, Gus', ageSex: '70m', eye: 'RIGHT' as const, procedure: 'RE CE/IOL' };
+  const golf = backfillRow(details, layout, 'backfill:1');
+  golf.cells[6] = 'Lens X +21.0';
+  golf.reports = [pic(9)];
+  const or4Rows = inSections([...freshRows(listOf(sessionsOf(nightBefore)).patients, layout), golf]);
+  const or4Sheet = { name: 'OR 4', rows: copyBlock(or4Rows, layout), pictures: copyPictures(or4Rows).flatMap((images, row) => images.map((image) => ({ row, col: 12, image }))) };
+  const hotel = booking(or1, { CONSULTANT: 'Willow, R', MRN: '3000007', PT_NAME: 'HOTEL, Hal', SCHED_TM: '08:00', PLANNED_PROCEDURE: cataract('left') });
+  const newGolf = booking(or1, { CONSULTANT: 'Willow, R', MRN: '3000009', PT_NAME: 'GOLF, Gus', SCHED_TM: '09:00', PLANNED_PROCEDURE: cataract('right') });
+  const sessions = sessionsOf([or1, hotel, newGolf]);
+  const list = sessions.find((s) => s.or === 'OR 1')!;
+  const or1Sheet = { name: 'OR 1', rows: [['LEFT', '3000007 HOTEL, Hal 70F', 'LE CE/IOL', '', 'VA 6/12']], pictures: [] };
+
+  it('finds them on the other list’s sheet, with their picture', () => {
+    const found = findPreppedRows([or1Sheet], list, layout)!;
+    const brought = backfillBookedHere([or4Sheet, or1Sheet], list, layout, found);
+    expect(brought.rows.map((r) => r[0] === 'BACKFILL' ? 'BACKFILL' : r[1].split(' ')[0])).toEqual(['BACKFILL', '3000009']);
+    expect(brought.pictures.map((p) => p.map((i) => i.bytes[0]))).toEqual([[], [9]]);
+  });
+
+  it('keeps their lens and IOL report when they join this list', () => {
+    const found = findPreppedRows([or1Sheet], list, layout)!;
+    const brought = backfillBookedHere([or4Sheet, or1Sheet], list, layout, found);
+    const result = mergePrepped([...found.rows, ...brought.rows], list, sessions, layout, describe_, [...found.pictures, ...brought.pictures]);
+    const mine = result.rows.find((r) => r.patient?.mrn === '3000009')!;
+    expect(mine).toMatchObject({ status: 'kept', fromBackfill: true });
+    expect(mine.cells[6]).toBe('Lens X +21.0');
+    expect(mine.reports?.[0].bytes[0]).toBe(9);
+  });
+
+  it('brings nobody when the list’s own sheet already has them, or no one is booked here', () => {
+    const own = findPreppedRows([or4Sheet], listOf(sessionsOf(nightBefore)), layout)!;
+    expect(backfillBookedHere([or4Sheet, or1Sheet], listOf(sessionsOf(nightBefore)), layout, own).rows).toEqual([]);
+    const found = findPreppedRows([or1Sheet], list, layout)!;
+    expect(backfillBookedHere([or1Sheet], list, layout, found).rows).toEqual([]);
   });
 });
