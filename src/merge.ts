@@ -329,6 +329,42 @@ export function findPreppedRows(sheets: SheetData[], session: Session, layout: L
   return best;
 }
 
+/**
+ * Backfill cases saved under BACKFILL on another sheet (a different list's) who are booked on this
+ * list now, with the pictures on their rows. Without them such a patient starts again from the run
+ * sheet: the lens and IOL report you prepped stay behind on the other list's sheet. Returned as rows
+ * to add after the list's own, under a BACKFILL row so the merge reads them as backfill cases.
+ */
+export function backfillBookedHere(sheets: SheetData[], session: Session, layout: Layout, found: FoundRows): { rows: string[][]; pictures: ReportImage[][] } {
+  const key = keyColumn(layout);
+  const listMrns = new Set(session.patients.map((p) => normaliseMrn(p.mrn)));
+  const taken = new Set(found.rows.map((cells) => key.read(cells[key.index] ?? '')));
+  const rows: string[][] = [];
+  const pictures: ReportImage[][] = [];
+  for (const sheet of sheets) {
+    const other = findInSheet(sheet, session, layout);
+    if (!other || (other.sheet === found.sheet && other.cell === found.cell)) continue;
+    let under: Heading | null = null;
+    other.rows.forEach((cells, i) => {
+      if (isEmptyRow(cells)) return;
+      const heading = headingOf(cells);
+      if (heading) {
+        under = heading;
+        return;
+      }
+      const mrn = key.read(cells[key.index] ?? '');
+      if (under !== 'backfill' || !listMrns.has(mrn) || taken.has(mrn)) return;
+      taken.add(mrn);
+      rows.push(cells);
+      pictures.push(other.pictures[i] ?? []);
+    });
+  }
+  if (rows.length === 0) return { rows: [], pictures: [] };
+  const label = Array.from({ length: layout.columns.length }, () => '');
+  label[0] = BACKFILL_LABEL;
+  return { rows: [label, ...rows], pictures: [[], ...pictures] };
+}
+
 /** Your rows for this list on one sheet, or null if none of its patients are there. */
 export function findInSheet(sheet: SheetData, session: Session, layout: Layout): FoundRows | null {
   const key = keyColumn(layout);

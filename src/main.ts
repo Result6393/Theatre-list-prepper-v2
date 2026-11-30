@@ -7,7 +7,7 @@ import { buildEmail, emailBodyHtml, emailBodyText, mailtoUrl, MAX_URL_LENGTH, ou
 import { extractSessions, type Patient, type Session } from './extract';
 import { INVOLVEMENT_LEVELS, involvementColumns, missingHeadings, readInvolvement } from './involvement';
 import { combineSessions, listOfPatient, orderedSelection } from './lists';
-import { backfillFromBanner, backfillProblem, backfillRow, copyBlock, copyPictures, findInSheet, findListBlock, findPreppedRows, freshRows, inSections, isLocked, keepReports, rowMrn, sectionOf, sheetRows, isRectangular, mergePrepped, MergeError, parsePastedRows, withoutTrailingBlankRows, type BackfillDetails, type GridRow, type MergeSummary } from './merge';
+import { backfillFromBanner, backfillProblem, backfillRow, copyBlock, copyPictures, backfillBookedHere, findInSheet, findListBlock, findPreppedRows, freshRows, inSections, isLocked, keepReports, rowMrn, sectionOf, sheetRows, isRectangular, mergePrepped, MergeError, parsePastedRows, withoutTrailingBlankRows, type BackfillDetails, type GridRow, type MergeSummary } from './merge';
 import { ParseError, parseTable, type Table } from './parse';
 import { lensEmailHtml, lensEmailText, lensLines, lensSummary, lensTableRows, PATIENT_HEAD, SUMMARY_HEAD, type LensItem } from './lenslist';
 import { absentText, cycleFinding, findingGroups, findingState, hasToken, isBackupLine, isLensSurgery, lensCode, readBackup, readGrading, writeBackup, writeGrading, promptColumns, readEyeOrder, readLens, readTarget, toggleFinding, writeEyeOrder, writeLens, writeTarget } from './prompts';
@@ -1458,11 +1458,15 @@ function applyWorkbook(grid: Grid, workbook: SheetFile, sheetName?: string | nul
     );
     return;
   }
-  const error = mergeInto(grid, found.rows, found.cell, found.pictures);
+  // A backfill case on another list's sheet who is booked on this list now brings their prep with them.
+  const brought = backfillBookedHere(workbook.sheets, grid.combined, state.settings.layout, found);
+  const error = mergeInto(grid, [...found.rows, ...brought.rows], found.cell, [...found.pictures, ...brought.pictures]);
   if (error) {
     say(error, false);
     return;
   }
+  // The rows brought in are not part of the block on this sheet, so the copy is not padded for them.
+  grid.padTo -= brought.rows.length;
   grid.fromSheet = found.sheet;
   const where = workbook.sheets.length > 1 ? `sheet “${found.sheet}”, from ${found.cell}` : `from ${found.cell}`;
   say(`Updated from ${workbook.name} (${where}).${isDefault ? ' Wrong sheet? Choose another above the list.' : ''}`, false);
