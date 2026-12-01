@@ -1817,12 +1817,16 @@ async function allergiesChecked(grids: Grid[], what: string): Promise<boolean> {
   const col = allergyColumn(state.settings.layout);
   const waiting = grids.reduce((n, g) => n + pendingAllergies(activeRows(g), col).length, 0);
   if (!waiting) return true;
+  const who = `${waiting} ticked patient${waiting === 1 ? ' has' : 's have'} an allergy with no details yet (red in the list).`;
+  // Saving is blocked outright (no "Save anyway"); copying still lets you carry on.
   const go = await askInPage(
-    `${waiting} ticked patient${waiting === 1 ? ' has' : 's have'} an allergy with no details yet (red in the list). ${what} anyway?`,
-    [
-      { label: 'Go back and check', value: false, primary: true },
-      { label: `${what} anyway`, value: true },
-    ],
+    what === 'Save' ? `${who} Add the details (or press Acknowledge) before saving.` : `${who} ${what} anyway?`,
+    what === 'Save'
+      ? [{ label: 'Go back and check', value: false, primary: true }]
+      : [
+          { label: 'Go back and check', value: false, primary: true },
+          { label: `${what} anyway`, value: true },
+        ],
   );
   state.saveReport = null;
   render();
